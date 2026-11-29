@@ -20,7 +20,7 @@
 
 | Phase | Target | Status |
 |---|---|---|
-| 1 | Perfect the landing policy in simulation | 2D done (99.2%), 3D in progress |
+| 1 | Perfect the landing policy in simulation | 2D done (99.2%); 3D at 99.3% held-out (RTK, wind ≤ 4 m/s) |
 | 2 | Fly a small real rocket | Not started |
 | 3 | Fly a 10-foot rocket | Not started |
 
@@ -30,21 +30,19 @@ Full status and history: [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
 ## ✨ Where it stands: V29
 
-V29 is a **hybrid controller** in a MuJoCo 6-DOF simulation (`src/sim3d/`):
+V29 flies a gimballed rocket in a MuJoCo 6-DOF simulation (`src/sim3d/`) with **classical guidance** (`src/sim3d/guidance.py`). It uses only the 16 sensor values a real vehicle would have and never sees the true mass, wind or simulator state. It includes a gimbal-aware wind disturbance observer, a position integral, and a touchdown hold whose release radius matches the position sensor (0.2 m GPS-grade, 0.4 m RTK).
 
-1. **Classical guidance** (`src/sim3d/guidance.py`) flies the rocket using only the 16 sensor values a real vehicle would have. It never sees the true mass, wind or simulator state. It includes a gimbal-aware wind disturbance observer, a position integral and a gust-aware touchdown hold.
-2. **A small SAC residual** (`src/train_v29_residual.py`) learns bounded corrections (±10–15% per control) on top of that guidance. With zero output it reproduces the classical controller exactly, so learning can only start from proven behaviour.
+A learned SAC residual on top of the guidance (`src/train_v29_residual.py`) was trained twice and regressed both times (93.5% → 75% and → 77%), so the shipped controller has no learned weights.
 
-The simulation includes wind and gusts, randomized mass / inertia / thrust, engine and gimbal lag, misalignment, fuel burn, a 30% throttle floor, pad tilt, air density variation, 2-step sensor delay, sensor noise and bias, and position-fix dropouts.
+The simulation includes wind and gusts, randomized mass / inertia / thrust, engine and gimbal lag, misalignment, fuel burn, a 30% throttle floor, pad tilt, air density variation, 2-step sensor delay, sensor noise and per-flight bias, and position-fix dropouts.
 
-| Result (held-out seeds 90000–90999, every factor on) | Precise landings |
-|---|---|
-| Classical guidance | **91.7%** |
-| Calm wind only | 98.8% |
-| Wind ≥ 3 m/s | 78.6% |
-| Clean conditions (200 eps) | 100% |
+| Held-out seeds 90000–90999, every factor on | Flown | Precise landings |
+|---|---|---|
+| GPS-grade sensing, no wind limit | 1000 | 90.2% |
+| GPS-grade sensing, wind ≤ 4 m/s (windier flights scrubbed) | 754 | 98.9% |
+| **RTK sensing, wind ≤ 4 m/s** | 754 | **99.3%** (95% CI 98.5–99.7%) |
 
-The remaining failures come from **gusty strong wind**, not from sensing (perfect sensors add only about 3 points). The residual's first 2M-step run regressed and was fixed in `d4d0677`; a fresh run is the next step.
+With RTK and the wind limit, every landing rule passes on its own in at least 99.7% of flights (touchdown speed and fuel 100%). Remaining failures are rollovers after touching down leaning into 3.5–4 m/s wind. Details and per-rule results: [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
 V28, a from-scratch SAC policy in the same 3D world, learned to hover instead of land and was abandoned. That is why V29 keeps classical guidance in charge.
 
@@ -55,18 +53,18 @@ V28, a from-scratch SAC policy in the same 3D world, learned to hover instead of
 ```powershell
 scripts\setup_v29.bat          # creates .venv, installs CUDA PyTorch, MuJoCo 4.0.1,
                                # Gymnasium 1.4.0, SB3 2.9.2, then runs the tests
-scripts\train_v29.bat fresh    # train the residual from scratch (re-run without
-                               # "fresh" to resume; Ctrl+C saves first)
-scripts\audit_v29.bat          # held-out audit: classical vs. best residual, 1000 eps
+scripts\audit_v29.bat          # held-out audit, 1000 eps: GPS-grade, GPS + 4 m/s wind
+                               # limit, RTK + 4 m/s wind limit
 ```
 
-Or on Colab: [`notebooks/v29_colab.ipynb`](notebooks/v29_colab.ipynb) (setup → classical audit → train → residual audit, outputs on Google Drive).
+Or on Colab: [`notebooks/v29_colab.ipynb`](notebooks/v29_colab.ipynb) (setup → classical audit; its residual-training cells are kept for reference).
 
 Run the tests and a single evaluation by hand:
 
 ```powershell
 python -m unittest discover -s tests -v
 python src/evaluate_v29.py --episodes 200 --difficulty 1 --delay 2 --noise --out logs/v29_full.csv
+python src/evaluate_v29.py --episodes 1000 --seed 90000 --difficulty 1 --delay 2 --noise --dropout 0.005 --wind-limit 4 --nav rtk
 ```
 
 More on the V29 interfaces and how to read results: [`docs/V29.md`](docs/V29.md).
