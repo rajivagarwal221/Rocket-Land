@@ -43,11 +43,16 @@ def audit(episodes=200, seed=30000, difficulty=0.0, delay=0, noise=False, out=No
         controller = LandingController(raw.params, nav=nav)
     rows = []
     try:
+        def progress(ep):
+            if (ep+1) % 25 == 0:
+                print(f'{ep+1}/{episodes}: {dict(Counter(r["outcome"] for r in rows))}', flush=True)
+
         for ep in range(episodes):
             obs, _ = env.reset(seed=seed+ep)
             if wind_limit is not None and raw.episode_meta['wind_speed'] > wind_limit:
                 rows.append(dict(episode=ep, seed=seed+ep, steps=0, return_=0.0,
                                  **raw.episode_meta, outcome='SCRUBBED'))
+                progress(ep)
                 continue
             if policy is None:
                 controller.reset()
@@ -77,8 +82,7 @@ def audit(episodes=200, seed=30000, difficulty=0.0, delay=0, noise=False, out=No
                         (folder / f'failure_{seed+ep}.jsonl').write_text(
                             '\n'.join(json.dumps(t) for t in trace)+'\n', encoding='utf-8')
                     break
-            if (ep+1) % 25 == 0 and rows[-1]['outcome'] != 'SCRUBBED':
-                print(f'{ep+1}/{episodes}: {dict(Counter(r["outcome"] for r in rows))}', flush=True)
+            progress(ep)
     finally:
         env.close()
     counts = Counter(r['outcome'] for r in rows)

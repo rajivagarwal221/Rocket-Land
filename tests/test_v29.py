@@ -271,6 +271,21 @@ class MissionTests(unittest.TestCase):
         self.assertEqual(sum(summary['outcomes'].values()), 6 - expected)
         self.assertNotIn('SCRUBBED', summary['outcomes'])
 
+    def test_episode_does_not_depend_on_previous_episode(self):
+        # The previous episode's pad tilt used to leak into the collision bounds.
+        fresh = MissionEnv(difficulty=1)
+        fresh.reset(seed=35175)
+        used = MissionEnv(difficulty=1)
+        used.reset(seed=35159)
+        for _ in range(50):
+            used.step(np.array([0.1, 0.5, 0.5, 0.3], dtype=np.float32))
+        used.reset(seed=35175)
+        for name in ('bvh_aabb', 'geom_quat', 'dof_M0', 'body_mass'):
+            np.testing.assert_array_equal(getattr(used.model, name), getattr(fresh.model, name), name)
+        np.testing.assert_array_equal(used.data.qpos, fresh.data.qpos)
+        fresh.close()
+        used.close()
+
     def test_rtk_profile_shrinks_only_position_error(self):
         from sim3d.mission_wrappers import mission_sensors
         obs = {}

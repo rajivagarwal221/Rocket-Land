@@ -40,15 +40,15 @@ class MissionEnv(Rocket3DEnv):
         self._ever_hull = False
         self._tick_settle_valid = True
         self._saturation_steps = 0
+        # mj_setConst bakes the ground/pad orientation into the collision bounds
+        # (bvh_aabb). Before this fix the base reset baked the PREVIOUS episode's
+        # pad tilt, so outcomes depended on episode order. Start flat, then rebuild
+        # the constants below for this episode's tilt.
+        self.model.geom_quat[self._ground] = self.model.geom_quat[self._pad] = (1, 0, 0, 0)
         obs, info = super().reset(**kwargs)
         c, m, rng, diff = self.cfg, self.model, self.np_random, self.difficulty
         self._wet_mass = float(m.body_mass[self._bid])
         self._wet_inertia = m.body_inertia[self._bid].copy()
-        # Mass-dependent constants cached by mj_setConst at reset; scaled during the burn
-        # because mj_setConst itself overwrites the live state.
-        self._wet_cache = {name: getattr(m, name).copy() for name in
-                           ('body_subtreemass', 'dof_M0', 'dof_invweight0',
-                            'body_invweight0', 'actuator_acc0')}
         self._propellant = c.propellant_fraction * self._wet_mass
         if c.density_var > 0:
             self._air_density = self.params.air_density * (
@@ -61,7 +61,18 @@ class MissionEnv(Rocket3DEnv):
                 quat, np.array([math.cos(bearing), math.sin(bearing), 0.0]), pad_tilt)
         m.geom_quat[self._ground] = quat
         m.geom_quat[self._pad] = quat
-        mujoco.mj_forward(m, self.data)
+        # Rebuild model constants (collision bounds included) for this tilt.
+        # mj_setConst overwrites the live state, so the start state is restored.
+        d = self.data
+        saved = [x.copy() for x in (d.qpos, d.qvel, d.act, d.ctrl)], d.time
+        mujoco.mj_setConst(m, d)
+        (d.qpos[:], d.qvel[:], d.act[:], d.ctrl[:]), d.time = saved
+        mujoco.mj_forward(m, d)
+        # Mass-dependent constants from mj_setConst; scaled during the burn
+        # because mj_setConst itself overwrites the live state.
+        self._wet_cache = {name: getattr(m, name).copy() for name in
+                           ('body_subtreemass', 'dof_M0', 'dof_invweight0',
+                            'body_invweight0', 'actuator_acc0')}
         self.episode_meta.update(pad_tilt=pad_tilt, air_density=float(self._air_density),
                                  propellant_kg=float(self._propellant))
         info.update(self.episode_meta)
