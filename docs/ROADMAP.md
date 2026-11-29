@@ -33,6 +33,8 @@ Updated 2026-11-29. Numbers are seeded audits; "held-out" = seeds 90000–90999,
 | RTK sensing (`2e09ae4`) | `--nav rtk`: 0.02 m position noise/offset (GPS-grade 0.10 m). Release radius follows sensor: GPS 0.2 m, RTK 0.4 m | **Held-out, wind ≤ 4: 99.3%** (749/754) |
 | Simulator fix (`ea2956b`) | Reset baked the previous episode's pad tilt into the collision bounds, so outcomes depended on episode order | Fixed + test. Held-out numbers unchanged |
 | Tried, rejected | Touchdown flare (straighten up below 0.2–0.4 m); engine-on hold after contact | Flare: 99.70% / 98.63% vs 99.76% (dev). Hold: never settles |
+| Wave 2–3 physics | Every remaining code-only item of the parameter-gap list: air density vs altitude, ground effect (≤8% thrust loss), ground friction 0.5–1.2, CoM rise with burn (≤3 cm), thrust-line drift, sensor delay 2 ± 1 steps, 10% fuel reserve (`LOW_FUEL`), abort zone 40° / 8 m (`ABORT`, set from the envelope of successful flights) | Classical, held-out, wind ≤ 4: **RTK 99.47%** (750/754), GPS 98.54% |
+| Neural network (imitation / DAgger) | `src/train_v29_imitation.py`: an MLP (512-512-256, 438,532 weights) learns to fly alone from the classical teacher on every code-only parameter; `scripts\train_v29_nn.bat` on the RTX 3050 | Local check (88k weights, 8 × 200 flights): selection 10% → 95.9%. Full run pending |
 
 ### Current held-out results (1000 seeds, every simulated factor on)
 | Configuration | Flown | Precise | Wilson 95% |
@@ -62,11 +64,11 @@ What limits it now: with GPS-grade sensing, the per-flight position offset (remo
 
 ## ⏭️ Next
 
-1. **Decide the operating envelope:** a 3.5 m/s wind limit (code-only test), and whether to buy RTK (paid hardware: module + base station).
-2. **Remaining code-only sim factors** from `docs/v29_parameter_gap.pdf`: air density vs altitude, actuator-saturation flag, fuel-reserve rule, ground effect, abort envelope, ground-friction and sensor-delay jitter randomization, CoM shift during the burn.
+1. **Train the neural network** on the RTX (`scripts\train_v29_nn.bat fresh`, 40 rounds × 600 flights) and audit it (`scripts\audit_v29.bat`); ship it only if it matches the classical teacher held-out.
+2. **Decide the operating envelope:** a 3.5 m/s wind limit (code-only test), and whether to buy RTK (paid hardware: module + base station).
 3. **Wider leg stance** (vehicle design) to resist post-touchdown rollover.
 4. **Bench-measure the real rocket** (thrust curve, motor lag, gimbal servo, IMU noise, sensor latency) and replace placeholders in `RocketParams` and `IMU_NOISE_STD`. Highest-value step before Phase 2 flight.
-5. Phase 2: first small-rocket flights.
+5. Phase 2: first small-rocket flights. (Camera/VIO observation stub, the last code-only item, waits for Phase-3 vision work.)
 
 ## Housekeeping
 - Model checkpoints (`models/*.zip`, `*.pkl`) are not tracked; they live locally or on Drive. Old checkpoints remain in git history.

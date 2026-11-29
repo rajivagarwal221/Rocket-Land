@@ -23,6 +23,7 @@ models/*.zip
 models/*.pt
 models/*.pth
 models/*.onnx
+models/*.npz
 
 # Blender backups and render intermediates
 blender/*.blend1
