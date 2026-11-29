@@ -286,6 +286,92 @@ class MissionTests(unittest.TestCase):
         fresh.close()
         used.close()
 
+    def test_wave23_factors_are_drawn_and_switch_off(self):
+        from dataclasses import replace
+        e = MissionEnv(difficulty=1)
+        _, info = e.reset(seed=3)
+        self.assertGreater(info['ground_effect'], 0)
+        self.assertGreater(info['com_shift'], 0)
+        self.assertTrue(0.5 <= info['friction'] <= 1.2)
+        legs = [mujoco.mj_name2id(e.model, mujoco.mjtObj.mjOBJ_GEOM, f'leg{i}') for i in range(4)]
+        self.assertTrue(all(e.model.geom_friction[g][0] == info['friction'] for g in legs))
+        e.close()
+        calm = MissionEnv(difficulty=0)
+        _, info = calm.reset(seed=3)
+        self.assertEqual((info['ground_effect'], info['com_shift'], info['friction']), (0.0, 0.0, 1.0))
+        calm.close()
+        off = MissionEnv(difficulty=1, config=replace(MissionConfig(), ground_effect_max=0,
+                                                      com_shift_max=0, misalign_drift=0))
+        _, info = off.reset(seed=3)
+        self.assertEqual((info['ground_effect'], info['com_shift']), (0.0, 0.0))
+        off.close()
+
+    def test_wave23_draws_leave_earlier_draws_unchanged(self):
+        from dataclasses import replace
+        old = MissionConfig(ground_effect_max=0, friction_range=(1.0, 1.0), com_shift_max=0,
+                            misalign_drift=0, density_scale_height=0)
+        a = MissionEnv(difficulty=1, config=old)
+        b = MissionEnv(difficulty=1)
+        _, ia = a.reset(seed=21)
+        _, ib = b.reset(seed=21)
+        for key in ('wind_speed', 'mass_scale', 'thrust_scale', 'pad_tilt', 'air_density'):
+            self.assertEqual(ia[key], ib[key], key)
+        np.testing.assert_array_equal(a.data.qpos, b.data.qpos)
+        a.close()
+        b.close()
+
+    def test_abort_when_leaving_recovery_cone(self):
+        e = MissionEnv(difficulty=0)
+        e.reset(seed=4)
+        e.data.qpos[0] = 9.0          # beyond the 8 m abort radius, still in flight
+        _, _, te, _, info = e.step(np.array([0.0, 0, 0, 0], dtype=np.float32))
+        self.assertTrue(te)
+        self.assertEqual(info['outcome'], 'ABORT')
+        e.close()
+
+    def test_low_fuel_landing_is_not_precise(self):
+        from dataclasses import replace
+        e = MissionEnv(difficulty=0, config=replace(MissionConfig(), fuel_reserve=0.99))
+        c = LandingController()
+        obs, _ = e.reset(seed=1)
+        while True:
+            obs, _, te, tr, info = e.step(c(obs))
+            if te or tr:
+                break
+        self.assertEqual(info['outcome'], 'LOW_FUEL')
+        self.assertFalse(info['precise_landing'])
+        e.close()
+
+    def test_jittered_delay_never_goes_back_in_time(self):
+        from sim3d.mission_wrappers import JitteredDelay
+        e = JitteredDelay(MissionEnv(difficulty=0), delay=2, jitter=1)
+        e.reset(seed=5)
+        stamps = []
+        for _ in range(60):
+            obs, *_ = e.step(np.array([0.2, 0, 0, 0], dtype=np.float32))
+            stamps.append(float(obs[2]))   # altitude falls monotonically early in flight
+        self.assertTrue(all(b <= a + 1e-6 for a, b in zip(stamps, stamps[1:])))
+        e.close()
+
+    def test_nn_controller_runs_on_observations_only(self):
+        import torch
+        from sim3d.nn_policy import IN_DIM, Features, NNController, PolicyNet, weight_count
+        net = PolicyNet()
+        self.assertEqual(weight_count(net), 438_532)
+        self.assertEqual(weight_count(PolicyNet((256, 256))), 88_580)
+        f = Features('rtk')
+        x0 = f(np.zeros(16, dtype=np.float32))
+        self.assertEqual(x0.shape, (IN_DIM,))
+        self.assertEqual(x0[-1], 1.0)
+        ctl = NNController(net, nav='gps')
+        e = MissionEnv(difficulty=0)
+        obs, _ = e.reset(seed=2)
+        ctl.reset()
+        a = ctl(obs)
+        self.assertEqual(a.shape, (4,))
+        self.assertTrue(np.all(np.abs(a) <= 1.0))
+        e.close()
+
     def test_rtk_profile_shrinks_only_position_error(self):
         from sim3d.mission_wrappers import mission_sensors
         obs = {}
